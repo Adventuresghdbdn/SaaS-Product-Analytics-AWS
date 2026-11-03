@@ -11,7 +11,7 @@ import matplotlib.pyplot as plt
 # SETUP -- File Path
 # ============================================================
 
-path = r"C:\Users\prati_t686nlu\OneDrive\Desktop\SAAS Project CSV"
+path = "C:\Users\Saurabh\SaaS_Project"
 
 # Load all 4 CSVs
 users = pd.read_csv(f"{path}\\users.csv")
