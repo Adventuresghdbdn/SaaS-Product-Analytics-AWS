@@ -1,309 +1,578 @@
-# ============================================================
-# SaaS Product Analytics -- Complete EDA Script
-# Author: Saurabh
-# Description: Exploratory Data Analysis for all 4 tables
-# ============================================================
+-- ============================================================
+-- SaaS Product Analytics -- Complete SQL Script
+-- Author: Saurabh
+-- Description: Data Cleaning + Analytical Queries
+-- Database: SaaS_Analytics
+-- Tables: users, sessions, feature_usage, subscriptions
+-- ============================================================
 
-import pandas as pd
-import matplotlib.pyplot as plt
+-- ============================================================
+-- SECTION 1: DATABASE SETUP
+-- ============================================================
 
-# ============================================================
-# SETUP -- File Path
-# ============================================================
+CREATE DATABASE SaaS_Analytics;
+GO
 
-path = "C:\Users\Saurabh\SaaS_Project"
+USE SaaS_Analytics;
+GO
 
-# Load all 4 CSVs
-users = pd.read_csv(f"{path}\\users.csv")
-sessions = pd.read_csv(f"{path}\\sessions.csv")
-feature_usage = pd.read_csv(f"{path}\\feature_usage.csv")
-subscriptions = pd.read_csv(f"{path}\\subscriptions.csv")
+-- ============================================================
+-- SECTION 2: DATA CLEANING
+-- ============================================================
+
+-- ------------------------------------------------------------
+-- 2.1 USERS TABLE
+-- ------------------------------------------------------------
+
+-- Pre-cleaning audit
+SELECT 
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN signup_date IS NULL THEN 1 ELSE 0 END) AS null_signup_dates,
+    SUM(CASE WHEN plan_type IS NULL THEN 1 ELSE 0 END) AS null_plan_types,
+    SUM(CASE WHEN acquisition_channel IS NULL THEN 1 ELSE 0 END) AS null_channels
+FROM users;
+
+-- Standardise plan_type to lowercase
+UPDATE users
+SET plan_type = LOWER(LTRIM(RTRIM(plan_type)));
+
+-- Impute NULL plan_type as 'free'
+UPDATE users
+SET plan_type = 'free'
+WHERE plan_type IS NULL;
+
+-- Impute NULL acquisition_channel as 'unknown'
+UPDATE users
+SET acquisition_channel = 'unknown'
+WHERE acquisition_channel IS NULL;
+
+-- Add clean date column
+ALTER TABLE users ADD signup_date_clean DATE;
+GO
+
+-- Fix mixed date formats (YYYY-MM-DD, MM/DD/YYYY, DD-MM-YYYY)
+UPDATE users
+SET signup_date_clean = TRY_CONVERT(DATE, signup_date, 23)
+WHERE signup_date IS NOT NULL AND signup_date_clean IS NULL;
+
+UPDATE users
+SET signup_date_clean = TRY_CONVERT(DATE, signup_date, 101)
+WHERE signup_date IS NOT NULL AND signup_date_clean IS NULL;
+
+UPDATE users
+SET signup_date_clean = TRY_CONVERT(DATE, signup_date, 105)
+WHERE signup_date IS NOT NULL AND signup_date_clean IS NULL;
+
+-- Post-cleaning audit
+SELECT 
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN signup_date_clean IS NULL THEN 1 ELSE 0 END) AS null_dates_remaining,
+    SUM(CASE WHEN plan_type = 'free' THEN 1 ELSE 0 END) AS free_users,
+    SUM(CASE WHEN plan_type = 'paid' THEN 1 ELSE 0 END) AS paid_users,
+    SUM(CASE WHEN acquisition_channel = 'unknown' THEN 1 ELSE 0 END) AS unknown_channels
+FROM users;
 
 
-# ============================================================
-# DATASET AUDIT
-# ============================================================
+-- ------------------------------------------------------------
+-- 2.2 SESSIONS TABLE
+-- ------------------------------------------------------------
 
-print("=" * 60)
-print("DATASET AUDIT")
-print("=" * 60)
+-- Pre-cleaning audit
+SELECT 
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN date IS NULL THEN 1 ELSE 0 END) AS null_dates,
+    SUM(CASE WHEN duration_minutes IS NULL THEN 1 ELSE 0 END) AS null_durations,
+    SUM(CASE WHEN device_type IS NULL THEN 1 ELSE 0 END) AS null_devices
+FROM sessions;
 
-for name, df in [('USERS', users), ('SESSIONS', sessions),
-                 ('FEATURE_USAGE', feature_usage), ('SUBSCRIPTIONS', subscriptions)]:
-    print(f"\n--- {name} ---")
-    print(f"Shape: {df.shape}")
-    print(f"Columns: {list(df.columns)}")
-    print(f"NULL counts:\n{df.isnull().sum()}")
+-- Add clean date column
+ALTER TABLE sessions ADD date_clean DATE;
+GO
 
-# ============================================================
-# EDA STEP 1 -- Plan Type Distribution
-# ============================================================
+-- Impute NULL device_type as 'unknown'
+UPDATE sessions
+SET device_type = 'unknown'
+WHERE device_type IS NULL;
 
-print("\n" + "=" * 60)
-print("EDA STEP 1 -- PLAN TYPE DISTRIBUTION")
-print("=" * 60)
+-- Fix mixed date formats
+UPDATE sessions
+SET date_clean = TRY_CONVERT(DATE, date, 23)
+WHERE date IS NOT NULL AND date_clean IS NULL;
 
-# Normalize plan_type
-users['plan_type_clean'] = users['plan_type'].str.lower().str.strip()
+UPDATE sessions
+SET date_clean = TRY_CONVERT(DATE, date, 101)
+WHERE date IS NOT NULL AND date_clean IS NULL;
 
-# Distribution
-print("\nPlan Type Distribution:")
-print(users['plan_type_clean'].value_counts(dropna=False))
+UPDATE sessions
+SET date_clean = TRY_CONVERT(DATE, date, 105)
+WHERE date IS NOT NULL AND date_clean IS NULL;
 
-# Percentage split
-print("\n--- % breakdown ---")
-print(users['plan_type_clean'].value_counts(dropna=False, normalize=True).mul(100).round(1))
+-- Impute NULL duration_minutes with median value (61)
+UPDATE sessions
+SET duration_minutes = 61
+WHERE duration_minutes IS NULL;
+
+-- Remove duplicate sessions (keep lowest session_id per user+date+device)
+DELETE FROM sessions
+WHERE session_id NOT IN (
+    SELECT MIN(session_id)
+    FROM sessions
+    GROUP BY user_id, date, device_type
+);
+
+-- Post-cleaning audit
+SELECT 
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN date_clean IS NULL THEN 1 ELSE 0 END) AS null_dates_remaining,
+    SUM(CASE WHEN duration_minutes IS NULL THEN 1 ELSE 0 END) AS null_durations_remaining,
+    SUM(CASE WHEN device_type = 'unknown' THEN 1 ELSE 0 END) AS unknown_devices
+FROM sessions;
 
 
-# ============================================================
-# EDA STEP 2 -- Signup Trends Over Time
-# ============================================================
+-- ------------------------------------------------------------
+-- 2.3 FEATURE USAGE TABLE
+-- ------------------------------------------------------------
 
-print("\n" + "=" * 60)
-print("EDA STEP 2 -- SIGNUP TRENDS OVER TIME")
-print("=" * 60)
+-- Pre-cleaning audit
+SELECT 
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN date IS NULL THEN 1 ELSE 0 END) AS null_dates,
+    SUM(CASE WHEN usage_count IS NULL THEN 1 ELSE 0 END) AS null_usage_counts,
+    SUM(CASE WHEN feature_name IS NULL THEN 1 ELSE 0 END) AS null_features
+FROM feature_usage;
 
-# Parse dates with mixed formats
-users['signup_date_clean'] = pd.to_datetime(
-    users['signup_date'],
-    format='mixed',
-    errors='coerce'
+-- Add clean date column
+ALTER TABLE feature_usage ADD date_clean DATE;
+GO
+
+-- Fix mixed date formats
+UPDATE feature_usage
+SET date_clean = TRY_CONVERT(DATE, date, 23)
+WHERE date IS NOT NULL AND date_clean IS NULL;
+
+UPDATE feature_usage
+SET date_clean = TRY_CONVERT(DATE, date, 101)
+WHERE date IS NOT NULL AND date_clean IS NULL;
+
+UPDATE feature_usage
+SET date_clean = TRY_CONVERT(DATE, date, 105)
+WHERE date IS NOT NULL AND date_clean IS NULL;
+
+-- Impute NULL usage_count with median (25)
+UPDATE feature_usage
+SET usage_count = 25
+WHERE usage_count IS NULL;
+
+-- Remove duplicates
+DELETE FROM feature_usage
+WHERE CONCAT(user_id, feature_name, ISNULL(date, 'NULL')) IN (
+    SELECT CONCAT(user_id, feature_name, ISNULL(date, 'NULL'))
+    FROM feature_usage
+    GROUP BY user_id, feature_name, date
+    HAVING COUNT(*) > 1
 )
+AND usage_count NOT IN (
+    SELECT MIN(usage_count)
+    FROM feature_usage
+    GROUP BY user_id, feature_name, date
+    HAVING COUNT(*) > 1
+);
 
-# Date parsing summary
-print(f"\nTotal rows: {len(users)}")
-print(f"Successfully parsed dates: {users['signup_date_clean'].notna().sum()}")
-print(f"Failed to parse (NaT): {users['signup_date_clean'].isna().sum()}")
-
-# Monthly signup trend
-users['signup_month'] = users['signup_date_clean'].dt.to_period('M')
-monthly_signups = users.groupby('signup_month').size().reset_index(name='signups')
-
-print("\n--- Monthly Signups ---")
-print(monthly_signups.to_string())
-
-# Plot
-plt.figure(figsize=(12, 5))
-plt.plot(monthly_signups['signup_month'].astype(str),
-         monthly_signups['signups'], marker='o', color='steelblue')
-plt.title('Monthly User Signups')
-plt.xlabel('Month')
-plt.ylabel('Number of Signups')
-plt.xticks(rotation=45)
-plt.tight_layout()
-plt.savefig(f"{path}\\signup_trend.png")
-plt.show()
-print("Chart saved: signup_trend.png")
+-- Post-cleaning audit
+SELECT 
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN date_clean IS NULL THEN 1 ELSE 0 END) AS null_dates_remaining,
+    SUM(CASE WHEN usage_count IS NULL THEN 1 ELSE 0 END) AS null_usage_remaining
+FROM feature_usage;
 
 
-# ============================================================
-# EDA STEP 3 -- Churn Rate Overview
-# ============================================================
+-- ------------------------------------------------------------
+-- 2.4 SUBSCRIPTIONS TABLE
+-- ------------------------------------------------------------
 
-print("\n" + "=" * 60)
-print("EDA STEP 3 -- CHURN RATE OVERVIEW")
-print("=" * 60)
+-- Pre-cleaning audit
+SELECT 
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN plan_start_date IS NULL THEN 1 ELSE 0 END) AS null_start_dates,
+    SUM(CASE WHEN plan_end_date IS NULL THEN 1 ELSE 0 END) AS null_end_dates,
+    SUM(CASE WHEN churned IS NULL THEN 1 ELSE 0 END) AS null_churned,
+    SUM(CASE WHEN MRR IS NULL THEN 1 ELSE 0 END) AS null_mrr
+FROM [subscriptions];
 
-# Normalize churned column
-subscriptions['churned_clean'] = subscriptions['churned'].str.upper().str.strip()
+-- Add clean date columns
+ALTER TABLE [subscriptions] ADD plan_start_clean DATE;
+ALTER TABLE [subscriptions] ADD plan_end_clean DATE;
+GO
 
-# Overall churn rate
-print("\n--- Overall Churn Distribution ---")
-print(subscriptions['churned_clean'].value_counts(dropna=False))
+-- Fix plan_start_date formats
+UPDATE [subscriptions]
+SET plan_start_clean = TRY_CONVERT(DATE, plan_start_date, 23)
+WHERE plan_start_date IS NOT NULL AND plan_start_clean IS NULL;
 
-total_valid = subscriptions['churned_clean'].notna().sum()
-churned_count = (subscriptions['churned_clean'] == 'Y').sum()
-churn_rate = churned_count / total_valid * 100
-print(f"\nOverall Churn Rate: {churn_rate:.1f}%")
+UPDATE [subscriptions]
+SET plan_start_clean = TRY_CONVERT(DATE, plan_start_date, 101)
+WHERE plan_start_date IS NOT NULL AND plan_start_clean IS NULL;
 
-# Churn by plan type
-merged = subscriptions.merge(users[['user_id', 'plan_type_clean']], on='user_id', how='left')
+UPDATE [subscriptions]
+SET plan_start_clean = TRY_CONVERT(DATE, plan_start_date, 105)
+WHERE plan_start_date IS NOT NULL AND plan_start_clean IS NULL;
 
-print("\n--- Churn Rate by Plan Type ---")
-churn_by_plan = merged.groupby('plan_type_clean')['churned_clean'].apply(
-    lambda x: (x == 'Y').sum() / x.notna().sum() * 100
-).round(1)
-print(churn_by_plan)
+-- Fix plan_end_date formats
+UPDATE [subscriptions]
+SET plan_end_clean = TRY_CONVERT(DATE, plan_end_date, 23)
+WHERE plan_end_date IS NOT NULL AND plan_end_clean IS NULL;
 
-# Churn by industry
-print("\n--- Churn Rate by Industry ---")
-churn_by_industry = merged.merge(
-    users[['user_id', 'industry']], on='user_id', how='left'
-).groupby('industry')['churned_clean'].apply(
-    lambda x: (x == 'Y').sum() / x.notna().sum() * 100
-).round(1).sort_values(ascending=False)
-print(churn_by_industry)
+UPDATE [subscriptions]
+SET plan_end_clean = TRY_CONVERT(DATE, plan_end_date, 101)
+WHERE plan_end_date IS NOT NULL AND plan_end_clean IS NULL;
 
-# Plot churn by industry
-plt.figure(figsize=(10, 5))
-churn_by_industry.plot(kind='bar', color='tomato')
-plt.title('Churn Rate by Industry')
-plt.xlabel('Industry')
-plt.ylabel('Churn Rate %')
-plt.xticks(rotation=45)
-plt.tight_layout()
-plt.savefig(f"{path}\\churn_by_industry.png")
-plt.show()
-print("Chart saved: churn_by_industry.png")
+UPDATE [subscriptions]
+SET plan_end_clean = TRY_CONVERT(DATE, plan_end_date, 105)
+WHERE plan_end_date IS NOT NULL AND plan_end_clean IS NULL;
 
+-- Standardise churned column to uppercase Y/N
+UPDATE [subscriptions]
+SET churned = UPPER(LTRIM(RTRIM(churned)));
 
-# ============================================================
-# EDA STEP 4 -- Feature Usage Patterns
-# ============================================================
+-- Impute NULL churned as 'N'
+UPDATE [subscriptions]
+SET churned = 'N'
+WHERE churned IS NULL;
 
-print("\n" + "=" * 60)
-print("EDA STEP 4 -- FEATURE USAGE PATTERNS")
-print("=" * 60)
+-- Impute NULL MRR for free users = 0
+UPDATE [subscriptions]
+SET MRR = 0
+WHERE MRR IS NULL
+AND user_id IN (SELECT user_id FROM users WHERE plan_type = 'free');
 
-# Overall feature usage
-print("\n--- Overall Feature Usage Count ---")
-print(feature_usage['feature_name'].value_counts())
+-- Impute NULL MRR for paid users = median (59)
+UPDATE [subscriptions]
+SET MRR = 59
+WHERE MRR IS NULL
+AND user_id IN (SELECT user_id FROM users WHERE plan_type = 'paid');
 
-# Avg usage count per feature
-print("\n--- Avg Usage Count per Feature ---")
-print(feature_usage.groupby('feature_name')['usage_count'].mean().round(1).sort_values(ascending=False))
+-- Impute any remaining NULL MRR = 0
+UPDATE [subscriptions]
+SET MRR = 0
+WHERE MRR IS NULL;
 
-# Unique users per feature
-print("\n--- Unique Users per Feature ---")
-print(feature_usage.groupby('feature_name')['user_id'].nunique().sort_values(ascending=False))
-
-# Feature usage by plan type
-merged_feat = feature_usage.merge(users[['user_id', 'plan_type_clean']], on='user_id', how='left')
-
-print("\n--- Avg Usage Count by Feature and Plan Type ---")
-pivot = merged_feat.groupby(['feature_name', 'plan_type_clean'])['usage_count'].mean().round(1).unstack()
-print(pivot)
-
-# Feature adoption depth
-features_per_user = feature_usage.groupby('user_id')['feature_name'].nunique()
-print(f"\n--- Feature Adoption Depth ---")
-for i in range(1, 6):
-    print(f"Users using {i} feature(s): {(features_per_user == i).sum()}")
-
-# High value users (3+ features)
-high_value = (features_per_user >= 3).sum()
-total_active = features_per_user.count()
-print(f"\nHigh Value Users (3+ features): {high_value} ({round(high_value/total_active*100, 1)}%)")
-
-# Plot avg usage by feature
-plt.figure(figsize=(10, 5))
-feature_usage.groupby('feature_name')['usage_count'].mean().sort_values().plot(
-    kind='barh', color='steelblue')
-plt.title('Average Usage Count by Feature')
-plt.xlabel('Avg Usage Count')
-plt.tight_layout()
-plt.savefig(f"{path}\\feature_usage_chart.png")
-plt.show()
-print("Chart saved: feature_usage_chart.png")
+-- Post-cleaning audit
+SELECT 
+    COUNT(*) AS total_rows,
+    SUM(CASE WHEN plan_start_clean IS NULL THEN 1 ELSE 0 END) AS null_start_remaining,
+    SUM(CASE WHEN plan_end_clean IS NULL THEN 1 ELSE 0 END) AS null_end_remaining,
+    SUM(CASE WHEN churned IS NULL THEN 1 ELSE 0 END) AS null_churned_remaining,
+    SUM(CASE WHEN MRR IS NULL THEN 1 ELSE 0 END) AS null_mrr_remaining,
+    SUM(CASE WHEN churned = 'Y' THEN 1 ELSE 0 END) AS churned_users,
+    SUM(CASE WHEN churned = 'N' THEN 1 ELSE 0 END) AS active_users
+FROM [subscriptions];
 
 
-# ============================================================
-# EDA STEP 5 -- Session Behaviour by Device
-# ============================================================
+-- ============================================================
+-- SECTION 3: ANALYTICAL QUERIES
+-- ============================================================
 
-print("\n" + "=" * 60)
-print("EDA STEP 5 -- SESSION BEHAVIOUR BY DEVICE")
-print("=" * 60)
+-- ------------------------------------------------------------
+-- 3.1 EXECUTIVE OVERVIEW (Page 1)
+-- ------------------------------------------------------------
 
-# Drop NULL durations for analysis
-sessions_clean = sessions.dropna(subset=['duration_minutes'])
-print(f"\nRows after dropping NULL durations: {len(sessions_clean)} / {len(sessions)}")
+-- Total Users & Plan Split
+SELECT 
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN plan_type = 'free' THEN 1 ELSE 0 END) AS free_users,
+    SUM(CASE WHEN plan_type = 'paid' THEN 1 ELSE 0 END) AS paid_users,
+    ROUND(SUM(CASE WHEN plan_type = 'paid' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS paid_pct
+FROM users;
 
-# Overall session stats
-print("\n--- Overall Session Duration Stats ---")
-print(sessions_clean['duration_minutes'].describe().round(1))
+-- Total MRR
+SELECT 
+    ROUND(SUM(MRR), 0) AS total_mrr,
+    ROUND(AVG(MRR), 0) AS avg_mrr_per_user
+FROM [subscriptions]
+WHERE churned = 'N';
 
-# Avg session duration by device
-print("\n--- Avg Session Duration by Device ---")
-device_stats = sessions_clean.groupby('device_type')['duration_minutes'].agg(
-    ['mean', 'median', 'count']).round(1)
-print(device_stats)
+-- Overall Churn Rate
+SELECT
+    ROUND(SUM(CASE WHEN churned = 'Y' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS churn_rate_pct,
+    SUM(CASE WHEN churned = 'Y' THEN 1 ELSE 0 END) AS churned_users,
+    SUM(CASE WHEN churned = 'N' THEN 1 ELSE 0 END) AS active_users
+FROM [subscriptions];
 
-# Sessions per user
-sessions_per_user = sessions_clean.groupby('user_id').size()
-print(f"\n--- Sessions per User ---")
-print(f"Avg sessions per user: {sessions_per_user.mean():.1f}")
-print(f"Max sessions per user: {sessions_per_user.max()}")
-print(f"Min sessions per user: {sessions_per_user.min()}")
+-- Monthly Signups Trend
+SELECT 
+    FORMAT(signup_date_clean, 'yyyy-MM') AS signup_month,
+    COUNT(*) AS new_signups,
+    SUM(CASE WHEN plan_type = 'paid' THEN 1 ELSE 0 END) AS paid_signups,
+    SUM(CASE WHEN plan_type = 'free' THEN 1 ELSE 0 END) AS free_signups
+FROM users
+WHERE signup_date_clean IS NOT NULL
+GROUP BY FORMAT(signup_date_clean, 'yyyy-MM')
+ORDER BY signup_month;
 
-# Device type distribution
-print("\n--- Device Type Distribution ---")
-print(sessions_clean['device_type'].value_counts(dropna=False))
-print("\n--- Device % ---")
-print(sessions_clean['device_type'].value_counts(normalize=True).mul(100).round(1))
-
-# Duration by plan type
-merged_sess = sessions_clean.merge(users[['user_id', 'plan_type_clean']], on='user_id', how='left')
-print("\n--- Avg Session Duration by Plan Type ---")
-print(merged_sess.groupby('plan_type_clean')['duration_minutes'].mean().round(1))
-
-# Monthly session volume
-sessions_clean['date_parsed'] = pd.to_datetime(
-    sessions_clean['date'], format='mixed', errors='coerce')
-sessions_clean['month'] = sessions_clean['date_parsed'].dt.to_period('M')
-monthly_sessions = sessions_clean.groupby('month').agg(
-    total_sessions=('session_id', 'count'),
-    avg_duration=('duration_minutes', 'mean')
-).reset_index()
-monthly_sessions['avg_duration'] = monthly_sessions['avg_duration'].round(1)
-
-print("\n--- Monthly Session Volume ---")
-print(monthly_sessions.to_string())
-
-# Plot
-fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-
-# Device distribution pie
-sessions_clean['device_type'].value_counts().plot(
-    kind='pie', ax=axes[0], autopct='%1.1f%%',
-    colors=['steelblue', 'tomato', 'mediumseagreen'])
-axes[0].set_title('Sessions by Device Type')
-axes[0].set_ylabel('')
-
-# Avg duration by device bar
-device_stats['mean'].sort_values().plot(
-    kind='barh', ax=axes[1], color='steelblue')
-axes[1].set_title('Avg Session Duration by Device (mins)')
-axes[1].set_xlabel('Minutes')
-
-plt.tight_layout()
-plt.savefig(f"{path}\\session_behaviour.png")
-plt.show()
-print("Chart saved: session_behaviour.png")
+-- Acquisition Channel Performance
+SELECT 
+    acquisition_channel,
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN plan_type = 'paid' THEN 1 ELSE 0 END) AS paid_users,
+    ROUND(SUM(CASE WHEN plan_type = 'paid' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS conversion_pct
+FROM users
+GROUP BY acquisition_channel
+ORDER BY conversion_pct DESC;
 
 
-# ============================================================
-# EDA SUMMARY
-# ============================================================
+-- ------------------------------------------------------------
+-- 3.2 USER BEHAVIOUR & ENGAGEMENT (Page 2)
+-- ------------------------------------------------------------
 
-print("\n" + "=" * 60)
-print("EDA COMPLETE -- KEY FINDINGS SUMMARY")
-print("=" * 60)
-print("""
-1. PLAN TYPE SPLIT
-   - 49.2% paid, 48.8% free, 2% NULL
-   - Near 50/50 split -- conversion focus needed
+-- Overall Session Stats
+SELECT
+    COUNT(*) AS total_sessions,
+    ROUND(AVG(duration_minutes), 1) AS avg_duration_mins,
+    ROUND(MIN(duration_minutes), 1) AS min_duration,
+    ROUND(MAX(duration_minutes), 1) AS max_duration
+FROM sessions;
 
-2. SIGNUP TRENDS
-   - ~300-400 signups/month, flat growth
-   - 25% dates failed to parse (mixed formats)
-   - Plateau signals need to focus on retention
+-- Avg Session Duration by Device
+SELECT
+    device_type,
+    COUNT(*) AS total_sessions,
+    ROUND(AVG(duration_minutes), 1) AS avg_duration_mins
+FROM sessions
+GROUP BY device_type
+ORDER BY avg_duration_mins DESC;
 
-3. CHURN RATE
-   - Overall churn: 49.9%
-   - FREE: 50.2% vs PAID: 49.6% -- almost identical
-   - Manufacturing churns most (53.1%)
-   - Healthcare churns least (47.8%)
+-- Sessions by Device Type %
+SELECT
+    device_type,
+    COUNT(*) AS session_count,
+    ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER(), 1) AS pct
+FROM sessions
+GROUP BY device_type
+ORDER BY session_count DESC;
 
-4. FEATURE ADOPTION
-   - Analytics most used, Dashboard least used
-   - 22% users use only 1 feature (churn risk)
-   - 42.9% users use 3+ features (high value segment)
-   - More features = higher conversion rate
+-- Avg Session Duration by Plan Type
+SELECT
+    u.plan_type,
+    COUNT(*) AS total_sessions,
+    ROUND(AVG(s.duration_minutes), 1) AS avg_duration_mins
+FROM sessions s
+JOIN users u ON s.user_id = u.user_id
+GROUP BY u.plan_type
+ORDER BY avg_duration_mins DESC;
 
-5. SESSION BEHAVIOUR
-   - Avg session duration: 60.6 mins
-   - Even device split: mobile 33.7%, tablet 33.5%, desktop 32.7%
-   - Free users engage longer than paid (62.1 vs 60.3 mins)
-   - Stable ~500 sessions/month throughout 2024
-""")
+-- Monthly Session Volume Trend
+SELECT
+    FORMAT(date_clean, 'yyyy-MM') AS month,
+    COUNT(*) AS total_sessions,
+    ROUND(AVG(duration_minutes), 1) AS avg_duration
+FROM sessions
+WHERE date_clean IS NOT NULL
+GROUP BY FORMAT(date_clean, 'yyyy-MM')
+ORDER BY month;
+
+
+-- ------------------------------------------------------------
+-- 3.3 FEATURE ADOPTION (Page 3)
+-- ------------------------------------------------------------
+
+-- Overall Feature Usage Distribution
+SELECT
+    feature_name,
+    COUNT(*) AS total_usage_events,
+    ROUND(AVG(usage_count), 1) AS avg_usage_count,
+    COUNT(DISTINCT user_id) AS unique_users
+FROM feature_usage
+GROUP BY feature_name
+ORDER BY total_usage_events DESC;
+
+-- Feature Usage by Plan Type
+SELECT
+    f.feature_name,
+    u.plan_type,
+    COUNT(*) AS usage_events,
+    ROUND(AVG(f.usage_count), 1) AS avg_usage_count
+FROM feature_usage f
+JOIN users u ON f.user_id = u.user_id
+GROUP BY f.feature_name, u.plan_type
+ORDER BY f.feature_name, u.plan_type;
+
+-- Feature Adoption Depth per User
+SELECT
+    features_used,
+    COUNT(*) AS user_count,
+    ROUND(COUNT(*) * 100.0 / SUM(COUNT(*)) OVER(), 1) AS pct
+FROM (
+    SELECT 
+        user_id,
+        COUNT(DISTINCT feature_name) AS features_used
+    FROM feature_usage
+    GROUP BY user_id
+) x
+GROUP BY features_used
+ORDER BY features_used;
+
+-- High Value Users (3+ Features)
+SELECT
+    COUNT(*) AS high_value_users,
+    ROUND(COUNT(*) * 100.0 / (SELECT COUNT(DISTINCT user_id) FROM feature_usage), 1) AS pct_of_active_users
+FROM (
+    SELECT user_id
+    FROM feature_usage
+    GROUP BY user_id
+    HAVING COUNT(DISTINCT feature_name) >= 3
+) x;
+
+
+-- ------------------------------------------------------------
+-- 3.4 CHURN & RETENTION (Page 4)
+-- ------------------------------------------------------------
+
+-- Overall Churn Rate
+SELECT
+    SUM(CASE WHEN churned = 'Y' THEN 1 ELSE 0 END) AS churned_users,
+    SUM(CASE WHEN churned = 'N' THEN 1 ELSE 0 END) AS active_users,
+    ROUND(SUM(CASE WHEN churned = 'Y' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS churn_rate_pct
+FROM [subscriptions];
+
+-- Churn Rate by Plan Type
+SELECT
+    u.plan_type,
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN s.churned = 'Y' THEN 1 ELSE 0 END) AS churned,
+    ROUND(SUM(CASE WHEN s.churned = 'Y' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS churn_rate_pct
+FROM [subscriptions] s
+JOIN users u ON s.user_id = u.user_id
+GROUP BY u.plan_type
+ORDER BY churn_rate_pct DESC;
+
+-- Churn Rate by Industry
+SELECT
+    u.industry,
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN s.churned = 'Y' THEN 1 ELSE 0 END) AS churned,
+    ROUND(SUM(CASE WHEN s.churned = 'Y' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS churn_rate_pct
+FROM [subscriptions] s
+JOIN users u ON s.user_id = u.user_id
+GROUP BY u.industry
+ORDER BY churn_rate_pct DESC;
+
+-- Churn Rate by Acquisition Channel
+SELECT
+    u.acquisition_channel,
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN s.churned = 'Y' THEN 1 ELSE 0 END) AS churned,
+    ROUND(SUM(CASE WHEN s.churned = 'Y' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS churn_rate_pct
+FROM [subscriptions] s
+JOIN users u ON s.user_id = u.user_id
+GROUP BY u.acquisition_channel
+ORDER BY churn_rate_pct DESC;
+
+-- Churn Rate by Country
+SELECT
+    u.country,
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN s.churned = 'Y' THEN 1 ELSE 0 END) AS churned,
+    ROUND(SUM(CASE WHEN s.churned = 'Y' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS churn_rate_pct
+FROM [subscriptions] s
+JOIN users u ON s.user_id = u.user_id
+GROUP BY u.country
+ORDER BY churn_rate_pct DESC;
+
+-- Revenue Lost to Churn
+SELECT
+    ROUND(SUM(CASE WHEN churned = 'Y' THEN MRR ELSE 0 END), 0) AS mrr_lost_to_churn,
+    ROUND(SUM(CASE WHEN churned = 'N' THEN MRR ELSE 0 END), 0) AS mrr_retained,
+    ROUND(SUM(CASE WHEN churned = 'Y' THEN MRR ELSE 0 END) * 100.0 / SUM(MRR), 1) AS pct_mrr_lost
+FROM [subscriptions];
+
+-- Cohort Retention -- Signup Month vs Churn
+SELECT
+    FORMAT(u.signup_date_clean, 'yyyy-MM') AS signup_cohort,
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN s.churned = 'N' THEN 1 ELSE 0 END) AS retained_users,
+    ROUND(SUM(CASE WHEN s.churned = 'N' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS retention_rate_pct
+FROM [subscriptions] s
+JOIN users u ON s.user_id = u.user_id
+WHERE u.signup_date_clean IS NOT NULL
+GROUP BY FORMAT(u.signup_date_clean, 'yyyy-MM')
+ORDER BY signup_cohort;
+
+
+-- ------------------------------------------------------------
+-- 3.5 CONVERSION FUNNEL (Page 1 + Page 3)
+-- ------------------------------------------------------------
+
+-- Trial to Paid Conversion Funnel
+SELECT
+    'Total Users' AS funnel_stage,
+    COUNT(*) AS user_count,
+    100.0 AS pct
+FROM users
+UNION ALL
+SELECT
+    'Active Users (Not Churned)',
+    COUNT(*),
+    ROUND(COUNT(*) * 100.0 / (SELECT COUNT(*) FROM users), 1)
+FROM [subscriptions]
+WHERE churned = 'N'
+UNION ALL
+SELECT
+    'Paid Users',
+    COUNT(*),
+    ROUND(COUNT(*) * 100.0 / (SELECT COUNT(*) FROM users), 1)
+FROM users
+WHERE plan_type = 'paid'
+UNION ALL
+SELECT
+    'Paid + Active (Not Churned)',
+    COUNT(*),
+    ROUND(COUNT(*) * 100.0 / (SELECT COUNT(*) FROM users), 1)
+FROM [subscriptions] s
+JOIN users u ON s.user_id = u.user_id
+WHERE s.churned = 'N'
+AND u.plan_type = 'paid';
+
+-- Conversion Rate by Acquisition Channel
+SELECT
+    u.acquisition_channel,
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN u.plan_type = 'paid' THEN 1 ELSE 0 END) AS paid_users,
+    ROUND(SUM(CASE WHEN u.plan_type = 'paid' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS conversion_pct,
+    SUM(CASE WHEN u.plan_type = 'paid' AND s.churned = 'N' THEN 1 ELSE 0 END) AS paid_active,
+    ROUND(SUM(CASE WHEN u.plan_type = 'paid' AND s.churned = 'N' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS paid_active_pct
+FROM users u
+JOIN [subscriptions] s ON u.user_id = s.user_id
+GROUP BY u.acquisition_channel
+ORDER BY conversion_pct DESC;
+
+-- Feature Adoption vs Conversion
+SELECT
+    features_used,
+    COUNT(*) AS total_users,
+    SUM(CASE WHEN plan_type = 'paid' THEN 1 ELSE 0 END) AS paid_users,
+    ROUND(SUM(CASE WHEN plan_type = 'paid' THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) AS conversion_pct
+FROM (
+    SELECT 
+        f.user_id,
+        COUNT(DISTINCT f.feature_name) AS features_used,
+        u.plan_type
+    FROM feature_usage f
+    JOIN users u ON f.user_id = u.user_id
+    GROUP BY f.user_id, u.plan_type
+) x
+GROUP BY features_used
+ORDER BY features_used;
+
+-- MRR by Acquisition Channel
+SELECT
+    u.acquisition_channel,
+    u.plan_type,
+    COUNT(*) AS users,
+    ROUND(SUM(s.MRR), 0) AS total_mrr,
+    ROUND(AVG(s.MRR), 0) AS avg_mrr
+FROM users u
+JOIN [subscriptions] s ON u.user_id = s.user_id
+WHERE u.plan_type = 'paid'
+AND s.churned = 'N'
+GROUP BY u.acquisition_channel, u.plan_type
+ORDER BY total_mrr DESC;
