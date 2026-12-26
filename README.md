@@ -38,27 +38,29 @@ This project uses four datasets to build an analytics workflow and extend it to 
 
 ---
 
+
 ## Project Architecture
+
+The following diagram shows the end-to-end analytics workflow and AWS extension.
 
 ```mermaid
 flowchart TD
-    A[Four SaaS CSV Datasets] --> B[Python Data Analysis]
-    A --> C[SQL Server]
-    B --> D[EDA and Data Insights]
-    C --> E[SQL Analytics]
-    E --> F[Power BI Dashboard]
+    A["Four SaaS CSV Datasets"] --> B["Python Data Analysis"]
+    A --> C["SQL Server"]
+    B --> D["EDA and Data Insights"]
+    C --> E["SQL Analytics"]
+    E --> F["Power BI Dashboard"]
     D --> F
 
-    A --> G[Amazon S3 - Raw Data]
-    G --> H[AWS CloudShell]
-    H --> I[Python Data Processing]
-    I --> J[Parquet Files]
-    J --> K[Amazon S3 - Processed Data]
-    K --> L[Amazon Athena]
-    L --> M[SQL Analytics and KPIs]
+    A --> G["Amazon S3 - Raw Data"]
+    G --> H["AWS CloudShell"]
+    H --> I["Python Data Processing"]
+    I --> J["Parquet Files"]
+    J --> K["Amazon S3 - Processed Data"]
+    K --> L["Amazon Athena"]
+    L --> M["SQL Analytics and KPIs"]
 ```
 
----
 
 ## 1. Dataset Description
 
